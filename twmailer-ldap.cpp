@@ -32,46 +32,9 @@ AuthResult checkLdapCredentials(const std::string &username, const std::string &
         return AuthResult::Unavailable;
     }
 
-    std::string dn;
-    // Optional administrator-supplied template, if anonymous search is disabled.
-    // Example format only: uid={user},ou=People,dc=technikum-wien,dc=at
-    // Confirm the real FH DN before setting it. Usernames are strictly validated.
-    const char *pattern = std::getenv("TWMAILER_LDAP_DN_TEMPLATE");
-    if (pattern && *pattern) {
-        dn = pattern;
-        std::size_t pos = dn.find("{user}");
-        if (pos == std::string::npos || dn.find("{user}", pos + 6) != std::string::npos) {
-            std::cerr << "Invalid LDAP DN template.\n";
-            ldap_unbind_ext_s(ldap, nullptr, nullptr);
-            return AuthResult::Unavailable;
-        }
-        dn.replace(pos, 6, username);
-    } else {
-        // Find the real DN using a subtree search. No guessed OU is hardcoded.
-        std::string filter = "(uid=" + username + ")";
-        char noAttributes[] = "1.1";
-        char *attributes[] = {noAttributes, nullptr};
-        LDAPMessage *result = nullptr;
-        rc = ldap_search_ext_s(ldap, "dc=technikum-wien,dc=at", LDAP_SCOPE_SUBTREE,
-                               filter.c_str(), attributes, 0, nullptr, nullptr,
-                               &timeout, 2, &result);
-        if (rc != LDAP_SUCCESS) {
-            if (result) ldap_msgfree(result);
-            std::cerr << "LDAP search failed: " << ldap_err2string(rc) << '\n';
-            ldap_unbind_ext_s(ldap, nullptr, nullptr);
-            return AuthResult::Unavailable;
-        }
-        int count = ldap_count_entries(ldap, result);
-        if (count == 1) {
-            char *found = ldap_get_dn(ldap, ldap_first_entry(ldap, result));
-            if (found) { dn = found; ldap_memfree(found); }
-        }
-        ldap_msgfree(result);
-        if (dn.empty()) {
-            ldap_unbind_ext_s(ldap, nullptr, nullptr);
-            return count == 0 ? AuthResult::Invalid : AuthResult::Unavailable;
-        }
-    }
+    // Construct the FH LDAP Distinguished Name.
+    std::string dn = "uid=" + username +
+                    ",ou=People,dc=technikum-wien,dc=at";
 
     berval credentials{};
     credentials.bv_len = password.size();
