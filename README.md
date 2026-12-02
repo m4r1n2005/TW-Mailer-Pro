@@ -8,7 +8,7 @@ C++17 adaptation of the existing TW-Mailer Basic project. The original GitHub re
 
 ```sh
 sudo apt update
-sudo apt install build-essential libldap2-dev ca-certificates ldap-utils python3
+sudo apt install build-essential libldap2-dev ca-certificates
 make clean
 make all
 ```
@@ -31,27 +31,35 @@ The server listens on all IPv4 interfaces; the client accepts a numeric IPv4 add
 
 The client starts with LOGIN and QUIT. After LOGIN succeeds, enter SEND, LIST, READ, DEL or QUIT. To SEND, enter recipient username, subject and body lines; finish with a dot on its own line. The recipient need not be online. For READ or DEL, first use LIST and enter a current 1-based position.
 
-## Real FH LDAP verification — REQUIRED BEFORE HAND-IN
+## FH LDAP authentication
 
-The production server always uses OpenLDAP. There is no test-password override or mock login mode in that binary.
+The production server uses OpenLDAP. There is no test-password override or mock login mode in that binary.
 
-The assignment specifies `ldap.technikum-wien.at:389` and search base `dc=technikum-wien,dc=at`. The implementation first negotiates verified StartTLS and searches the subtree for `(uid=<username>)`, requiring exactly one matching DN. Then it binds as that DN with the supplied password. The actual attribute, permitted anonymous search, DN layout and FH network/CA configuration are not established by the assignment. A valid live FH login has not been tested here.
+The revised `twmailer-ldap.cpp` uses direct LDAP bind with the DN pattern from lecture `LDAP.pdf`, slide 34:
 
-On an approved FH network, use the following diagnostic (replace `YOUR_USERNAME` with your own valid username):
-
-```sh
-ldapsearch -x -ZZ -H ldap://ldap.technikum-wien.at:389 \
-  -b 'dc=technikum-wien,dc=at' '(uid=YOUR_USERNAME)' 1.1
+```text
+uid=<username>,ou=People,dc=technikum-wien,dc=at
 ```
 
-If the FH permits this search, it should return the user's exact DN. If the search is denied, ask the supervisor for the real DN layout or required authentication method. If FH confirms a deterministic DN layout, the production code supports an administrator-set environment variable containing exactly one `{user}` placeholder. Example syntax ONLY (not a verified FH DN):
+The endpoint is `ldap.technikum-wien.at:389`. The server validates the username, establishes verified StartTLS, constructs the DN and calls `ldap_sasl_bind_s()` using the supplied password. Anonymous directory search is not needed: the live FH server rejected it with `Insufficient access`. Passwords are never stored. Install the trusted university CA if required; do not disable certificate checks.
+
+Access requires the FH internal network or an approved VPN configuration that also reaches Kali. Check connectivity with:
 
 ```sh
-export TWMAILER_LDAP_DN_TEMPLATE='uid={user},ou=People,dc=technikum-wien,dc=at'
+getent hosts ldap.technikum-wien.at
+nc -vz -w 5 ldap.technikum-wien.at 389
+```
+
+On 2 December 2026, a real FH student LOGIN returned `OK` in Kali using the direct-bind DN template. This verified connectivity, StartTLS and the DN pattern for that account. The subsequent source simplification makes that pattern the default and removes the environment-variable requirement. After applying that change, rebuild and retest without `TWMAILER_LDAP_DN_TEMPLATE`:
+
+```sh
+unset TWMAILER_LDAP_DN_TEMPLATE
+make clean
+make all
 ./twmailer-server 5000 mail-spool
 ```
 
-Use the confirmed DN pattern, not the unverified example. If the FH requires a different search attribute/service-account flow, adapt `twmailer-ldap.cpp` to the official instructions. Install the trusted university CA if required; do not disable certificate checks. Test valid and invalid credentials using an account you are authorized to use. Do not repeatedly fail real credentials if this could trigger the university's own lockout policy. Use the local test suite for repeated-failure tests.
+Start the client in another terminal and use LOGIN with your own FH credentials. The revised build's live login still needs confirmation. Use only accounts you are authorized to use; do not repeatedly fail real credentials to test the blacklist.
 
 ## Files
 
@@ -61,7 +69,7 @@ Use the confirmed DN pattern, not the unverified example. If the FH requires a d
 | `twmailer-server.cpp` | IPv4 listening socket, detached pthread workers, session authorization, command handlers, persistent inbox operations |
 | `twmailer-client.cpp` | Terminal interface, numeric IPv4 connect, LOGIN and mail commands |
 | `twmailer-auth.hpp/.cpp` | Shared per-(username, IP) failure counters and persistent IP blacklist |
-| `twmailer-ldap.cpp` | Production LDAP search and bind |
+| `twmailer-ldap.cpp` | Production direct LDAP bind over StartTLS |
 | `Makefile` | `all`, `clean`, optional `test` |
 | `twmailer-server`, `twmailer-client` | Linux executables |
 | `twmailer_pro_protocol.pdf` | Two-page architecture and protocol description |
@@ -94,19 +102,22 @@ A single mail mutex covers each complete directory/file operation. The ID is cho
 
 The mailbox numbers are current sorted positions, not immutable global message IDs. Deletion can change subsequent positions, so LIST again before READ/DEL when a mailbox may have changed. The implementation uses one server process per private spool directory; it does not coordinate two independent servers writing to the same spool. Run the server as an unprivileged user, keep the spool private, and do not manually edit it while running. Temporary-file rename protects against exposing incomplete files on ordinary process interruption; no full power-loss durability guarantee (fsync) is claimed. Mailbox file format remains compatible with Basic, except that new bodies retain their trailing newline and empty lines more precisely.
 
-## Local verification
+## Optional automated verification
+
+Python is only used by the optional test runner, not by the C++ client or server. To run it, install Python separately:
 
 ```sh
+sudo apt install python3
 make test
 ```
 
-This builds a **separate** test server in `tests/test-server` using `tests/mock-ldap.cpp`. It uses synthetic users and credentials exclusively on loopback. `make all` builds the genuine LDAP-linked server instead. The Python script checks protocol, authorization, client UI, large messages, invalid inputs, simultaneous clients, persistence, mixed concurrent mail operations, three-attempt lockout and restart persistence. The expiration test simulates time passing by replacing the saved expiry while stopped; it checks the actual 60-second timestamp but does not wait a full minute. No real FH credentials were used. `tests/TEST_RESULTS.txt` records the successful local run.
+This builds a **separate** test server in `tests/test-server` using `tests/mock-ldap.cpp`. It uses synthetic users and credentials exclusively on loopback. `make all` builds the genuine LDAP-linked server instead. The Python script checks protocol, authorization, client UI, large messages, invalid inputs, simultaneous clients, persistence, mixed concurrent mail operations, three-attempt lockout and restart persistence. The expiration test simulates time passing by replacing the saved expiry while stopped; it checks the actual 60-second timestamp but does not wait a full minute. No real FH credentials were used. `tests/TEST_RESULTS.txt` records the successful development-container run. All 14 test groups also passed on the user’s Kali machine before the direct-bind source simplification.
 
 ## Before submission
 
 - Confirm the course permits your use of this AI-assisted reference; understand and, as required, implement/adapt the code yourself.
 - Rebuild on the target Linux environment and run `make test`.
-- Verify real FH LDAP successful and unsuccessful authentication, real DN and READ wire format with the supervisor.
+- Retest live LOGIN after the direct-bind source change, using an authorized account. The previous direct-bind configuration successfully authenticated one FH student account. Confirm the READ wire format with the supervisor.
 - Run a live lockout-expiration test using synthetic test credentials rather than repeated failures against university LDAP.
 - Use `make clean && make all` to produce the two target executables; clean removes binaries but not the spool.
 - Include commented source, Makefile, the two real executables and the two-page PDF. Do not hand in the generated mock test executable as production. The mandatory code review must be completed.
