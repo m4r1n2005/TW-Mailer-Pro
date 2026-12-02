@@ -1,0 +1,17 @@
+g++ -std=c++17 -Wall -Wextra -Wpedantic -g -pthread -o twmailer-server twmailer-server.cpp twmailer-auth.cpp twmailer-ldap.cpp twmailer-common.cpp -lldap -llber
+python3 tests/test_protocol.py
+PASS: Server enforces authentication; QUIT needs no login
+PASS: Fragmentation, coalescing, SEND/LIST/READ, exact multiline data, invalid fields, session isolation
+PASS: Incomplete SEND is never stored
+PASS: Slow client does not block another; 1 MiB line, 2000 lines, empty body
+PASS: 24 simultaneous SEND operations: no lost or overwritten messages
+PASS: Real terminal client LOGIN/SEND/LIST/READ/DEL/QUIT with test server
+PASS: Persistent mails and deletion survive a server restart
+PASS: Failure counters survive reconnect; distinct users and IPs remain separate
+PASS: Third failure (including restart) creates 60-second IP-wide login block
+PASS: Active IP blacklist persists across server restart
+PASS: Expired blacklist is cleared at startup (simulated elapsed time)
+PASS: Concurrent failed attempts create one block, no login race
+PASS: 40 mixed concurrent SEND/LIST/READ/DEL operations preserve consistent storage
+PASS: Production LDAP-linked executable denies empty password and unauthorized LIST
+All local integration tests passed. Real FH LDAP success remains unverified.
